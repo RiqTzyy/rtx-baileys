@@ -566,6 +566,9 @@ export const makeMessagesRecvSocket = (config) => {
             if (node.attrs.participant) {
                 receipt.attrs.participant = node.attrs.participant;
             }
+            if (node.tag === 'status') {
+                receipt.attrs.class = 'status';
+            }
             if (retryCount > 1 || forceIncludeKeys || shouldRecreateSession) {
                 const { update, preKeys } = await getNextPreKeys(authState, 1);
                 const [keyId] = Object.keys(preKeys);

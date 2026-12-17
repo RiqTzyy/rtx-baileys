@@ -311,9 +311,16 @@ export function makeLibSignalRepository(auth, logger, pnToLIDFunc) {
         return { senderName, skdm };
     };
 
-    const buildSnapshot = async (addr, preKeyId) => {
+    // Sesi ratchet status disimpan di baris terpisah: "<alamat>_status"
+    const statusStorage = {
+        ...storage,
+        loadSession: id => storage.loadSession(id, '_status'),
+        storeSession: (id, record) => storage.storeSession(id, record, '_status')
+    };
+    const buildSnapshot = async (addr, preKeyId, suffix = '') => {
         const wireJid = await storage.resolveAddress(addr.toString());
-        const { [wireJid]: sessionData } = await auth.keys.get('session', [wireJid]);
+        const sessionId = wireJid + suffix;
+        const { [sessionId]: sessionData } = await auth.keys.get('session', [sessionId]);
         const { [wireJid]: peerIdentity } = await auth.keys.get('identity-key', [wireJid]);
         const preKeys = [];
         if (preKeyId !== undefined && preKeyId !== null) {
@@ -349,16 +356,16 @@ export function makeLibSignalRepository(auth, logger, pnToLIDFunc) {
         };
         return { wireJid, snapshot: validateSnapshot(snapshot) };
     };
-    const applyChanges = async (wireJid, changes) => {
+    const applyChanges = async (wireJid, changes, suffix = '') => {
         if (!changes) {
             return;
         }
         const update = {};
         if (changes.sessionCleared) {
-            update.session = { [wireJid]: null };
+            update.session = { [wireJid + suffix]: null };
         }
         else if (changes.legacySession) {
-            update.session = { [wireJid]: legacyToSessionJson(changes.legacySession.record) };
+            update.session = { [wireJid + suffix]: legacyToSessionJson(changes.legacySession.record) };
         }
         if (changes.identity) {
             update['identity-key'] = { [wireJid]: Buffer.from(changes.identity) };
@@ -411,23 +418,24 @@ export function makeLibSignalRepository(auth, logger, pnToLIDFunc) {
                 });
             }, item.groupId);
         },
-        async decryptMessage({ jid, type, ciphertext }) {
+        async decryptMessage({ jid, type, ciphertext, sessionScope }) {
             const addr = jidToSignalProtocolAddress(jid);
-            return parsedKeys.transaction(async () => {
+            const run = (suffix) => {
+                const target = suffix ? statusStorage : storage;
                 return trySnapshot(async () => {
                     let preKeyId;
                     if (type === 'pkmsg') {
                         preKeyId = PreKeyWhisperMessage.decode(ciphertext.slice(1)).preKeyId;
                     }
-                    const { wireJid, snapshot } = await buildSnapshot(addr, preKeyId);
+                    const { wireJid, snapshot } = await buildSnapshot(addr, preKeyId, suffix);
                     const rustAddr = new RustProtocolAddress(addr.id, addr.deviceId);
                     const result = type === 'pkmsg'
                         ? await decryptPreKeyWithSnapshot(snapshot, rustAddr, new Uint8Array(ciphertext))
                         : await decryptWhisperWithSnapshot(snapshot, rustAddr, new Uint8Array(ciphertext));
-                    await applyChanges(wireJid, result.changes);
+                    await applyChanges(wireJid, result.changes, suffix);
                     return Buffer.from(result.plaintext);
                 }, async () => {
-                    const session = new libsignal.SessionCipher(storage, addr);
+                    const session = new libsignal.SessionCipher(target, addr);
                     if (type === 'pkmsg') {
                         const identityKey = extractIdentityFromPkmsg(ciphertext);
                         if (identityKey) {
@@ -441,6 +449,24 @@ export function makeLibSignalRepository(auth, logger, pnToLIDFunc) {
                     }
                     return session.decryptWhisperMessage(ciphertext);
                 });
+            };
+            return parsedKeys.transaction(async () => {
+                if (sessionScope !== 'status') {
+                    return run('');
+                }
+                try {
+                    return await run('_status');
+                }
+                catch (error) {
+                    // Pengirim bisa menandai status tapi memakai sesi chat yang sudah ada
+                    const wireJid = await storage.resolveAddress(addr.toString());
+                    const id = wireJid + '_status';
+                    const { [id]: existing } = await auth.keys.get('session', [id]);
+                    if (existing) {
+                        throw error;
+                    }
+                    return run('');
+                }
             }, jid);
         },
         async encryptMessage({ jid, data }) {
@@ -570,6 +596,7 @@ export function makeLibSignalRepository(auth, logger, pnToLIDFunc) {
             jids.forEach(jid => {
                 const addr = jidToSignalProtocolAddress(jid);
                 sessionUpdates[addr.toString()] = null;
+                sessionUpdates[addr.toString() + '_status'] = null;
             });
 
             return parsedKeys.transaction(async () => {
@@ -724,9 +751,9 @@ function signalStorage({ creds, keys }, lidMapping) {
     };
     return {
         resolveAddress: resolveLIDSignalAddress,
-        loadSession: async (id) => {
+        loadSession: async (id, suffix = '') => {
             try {
-                const wireJid = await resolveLIDSignalAddress(id);
+                const wireJid = (await resolveLIDSignalAddress(id)) + suffix;
                 const { [wireJid]: sess } = await keys.get('session', [wireJid]);
                 if (sess) {
                     return libsignal.SessionRecord.deserialize(sess);
@@ -737,8 +764,8 @@ function signalStorage({ creds, keys }, lidMapping) {
             }
             return null;
         },
-        storeSession: async (id, session) => {
-            const wireJid = await resolveLIDSignalAddress(id);
+        storeSession: async (id, session, suffix = '') => {
+            const wireJid = (await resolveLIDSignalAddress(id)) + suffix;
             await keys.set({ session: { [wireJid]: session.serialize() } });
         },
         isTrustedIdentity: () => {

@@ -1,6 +1,6 @@
 {
   "name": "@riqtzyy/rtx-baileys",
-  "version": "1.5.1",
+  "version": "1.5.2",
   "description": "RTX Baileys — WhatsApp Web library by RiqTzyy, based on Elaina Baileys by RexxHayanasi, with group status support ported from WhiskeySockets/Baileys.",
   "main": "src/index.js",
   "types": "src/index.d.ts",

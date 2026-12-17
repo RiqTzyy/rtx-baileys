@@ -2,7 +2,7 @@ import { hasGroupStatusWrapper, isGroupStatusStanza } from './group-status.js';
 /* RTX Baileys maintained distribution. Upstream notices and license are preserved in LICENSE and NOTICE.md. */
 import { Boom } from '@hapi/boom';
 import { proto } from '../../WAProto/index.js';
-import { areJidsSameUser, isHostedLidUser, isHostedPnUser, isJidBroadcast, isJidGroup, isJidMetaAI, isJidNewsletter, isJidStatusBroadcast, isLidUser, isPnUser
+import { areJidsSameUser, getBinaryNodeChild, isHostedLidUser, isHostedPnUser, isJidBroadcast, isJidGroup, isJidMetaAI, isJidNewsletter, isJidStatusBroadcast, isLidUser, isPnUser
 
  } from '../WABinary/index.js';
 import { unpadRandomMax16 } from '../internal/generics.js';
@@ -280,6 +280,12 @@ export function decodeMessageNode(stanza, meId, meLid) {
         sender: msgType === 'chat' ? author : chatId
     };
 }
+// Status grup hanya memakai sesi status kalau stanza menandainya secara eksplisit
+export const getStatusSessionScope = (stanza) => {
+    const from = stanza.attrs.from;
+    const context = isJidStatusBroadcast(from) || (stanza.tag === 'status' && isJidGroup(from));
+    return context && getBinaryNodeChild(stanza, 'meta')?.attrs.session_scope === 'status' ? 'status' : undefined;
+};
 export const decryptMessageNode = (stanza, meId, meLid, repository, logger) => {
     const { fullMessage, author, sender } = decodeMessageNode(stanza, meId, meLid);
     return {
@@ -333,6 +339,7 @@ export const decryptMessageNode = (stanza, meId, meLid, repository, logger) => {
                             case 'pkmsg':
                             case 'msg':
                                 msgBuffer = await repository.decryptMessage({
+                                    sessionScope: getStatusSessionScope(stanza),
                                     jid: decryptionJid,
                                     type: e2eType,
                                     ciphertext: content

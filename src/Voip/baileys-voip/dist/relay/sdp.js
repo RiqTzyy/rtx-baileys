@@ -24,6 +24,8 @@ export function buildRelayAnswerSdp(offer, { ip, port, iceUfrag, icePwd }) {
             return 'a=max-message-size:1500';
         return line;
     })
-        .concat(`a=candidate:2 1 udp 2122262783 ${ip} ${port} typ host generation 0 network-cost 5`, 'a=end-of-candidates', '')
+        // Sebagian relay yang mengiklankan port 3478 hanya menjawab di 3480 (port WhatsApp Web),
+        // jadi keduanya ditawarkan dan ICE memakai yang membalas.
+        .concat([...new Set([port, 3480])].map((p, i) => `a=candidate:${i + 2} 1 udp ${2122262783 - i} ${ip} ${p} typ host generation 0 network-cost 5`), 'a=end-of-candidates', '')
         .join('\r\n');
 }
